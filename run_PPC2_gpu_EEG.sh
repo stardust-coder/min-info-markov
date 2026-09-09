@@ -5,7 +5,7 @@ SECONDS=0
 list=(2 3 5 6 7 8 9 10 13 14 18 20 22 23 24 25 26 27 28 29)
 
 for i in "${list[@]}"; do
-    OUTDIR="./logs/human/${i}/alpha/baseline"
+    OUTDIR="./logs/human/${i}/theta/baseline"
     
     echo "=== Run Patient ${i} ==="
 

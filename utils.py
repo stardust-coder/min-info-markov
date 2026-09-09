@@ -297,3 +297,113 @@ def extract_phase_and_amplitude(
     raw[:, 1::2] = A_t
 
     return raw
+
+
+import math
+from pathlib import Path
+COMPONENT_DIM = 4
+
+def _side_length_if_square(number_of_elements: int) -> int | None:
+    """要素数が完全平方数なら一辺の長さを返す。"""
+    if number_of_elements <= 0:
+        return None
+
+    side_length = math.isqrt(number_of_elements)
+    if side_length * side_length == number_of_elements:
+        return side_length
+
+    return None
+
+
+def convert_array_to_adjacency_matrix(
+    array: np.ndarray
+) -> np.ndarray:
+    """
+    読み込んだ配列を可視化用の2次元隣接行列へ変換する。
+
+    対応形式:
+    - (N, N): そのまま使用
+    - (4, N, N): 4成分ベクトルのL2ノルムを各マスの値にする
+    - (N, N, 4): 同上
+    - (4*N*N,): 1次元配列を (4, N, N) とみなしてL2ノルム化
+    - (4, N*N): (4, N, N) とみなしてL2ノルム化
+    - (N*N, 4): (N, N, 4) とみなしてL2ノルム化
+    """
+    if not np.issubdtype(array.dtype, np.number):
+        raise TypeError(
+            f"配列が数値型ではありません: "
+        )
+
+    data = array.astype(np.float64, copy=False)
+
+    if not np.all(np.isfinite(data)):
+        raise ValueError(
+            f"配列に NaN または無限大が含まれています: "
+        )
+
+    if data.ndim == 2 and data.shape[0] == data.shape[1]:
+        return data
+
+    if (
+        data.ndim == 3
+        and data.shape[0] == COMPONENT_DIM
+        and data.shape[1] == data.shape[2]
+    ):
+        return np.linalg.norm(data, axis=0)
+
+    if (
+        data.ndim == 3
+        and data.shape[2] == COMPONENT_DIM
+        and data.shape[0] == data.shape[1]
+    ):
+        return np.linalg.norm(data, axis=2)
+
+    if data.ndim == 1:
+        if data.size % COMPONENT_DIM != 0:
+            raise ValueError(...)
+
+        side_length = _side_length_if_square(
+            data.size // COMPONENT_DIM
+        )
+
+        if side_length is None:
+            raise ValueError(...)
+
+        # thetaの配置は [i][j][cc, cs, sc, ss]
+        reshaped = data.reshape(
+            side_length,
+            side_length,
+            COMPONENT_DIM,
+        )
+
+        return np.linalg.norm(
+            reshaped,
+            axis=2,
+        )
+
+    if data.ndim == 2 and data.shape[0] == COMPONENT_DIM:
+        side_length = _side_length_if_square(data.shape[1])
+        if side_length is None:
+            raise ValueError(
+                f"配列を {COMPONENT_DIM}×(N×N) として "
+                f"解釈できません: shape={data.shape}"
+            )
+
+        reshaped = data.reshape(COMPONENT_DIM, side_length, side_length)
+        return np.linalg.norm(reshaped, axis=0)
+
+    if data.ndim == 2 and data.shape[1] == COMPONENT_DIM:
+        side_length = _side_length_if_square(data.shape[0])
+        if side_length is None:
+            raise ValueError(
+                f"配列を (N×N)×{COMPONENT_DIM} として "
+                f"解釈できません: shape={data.shape}"
+            )
+
+        reshaped = data.reshape(side_length, side_length, COMPONENT_DIM)
+        return np.linalg.norm(reshaped, axis=2)
+
+    raise ValueError(
+        f"配列形状は対応していません: "
+        f"shape={data.shape}"
+    )

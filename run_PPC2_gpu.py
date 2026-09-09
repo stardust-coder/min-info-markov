@@ -688,6 +688,8 @@ def build_human_eeg_raw(
         dim=19,
     )
 
+    import pdb; pdb.set_trace()
+
     return extract_feature_matrix(
         human,
         phase_spec,
@@ -752,7 +754,7 @@ def prepare_x(
     raw = build_human_eeg_raw(
         patient_id=args.stim_index, #これはstim_indexではなく、引数入力の際に中身はpatient_idとすることに注意.
         state_name="baseline",
-        band=(8, 15),
+        band=(4, 8),
     )
 
     # from run_PPC2 import sample_plot; sample_plot(raw, str(args.output_dir))

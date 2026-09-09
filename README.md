@@ -45,6 +45,10 @@ The peak memory usage was about 15GB each.
     - analyse marmoset auditory ECoG dataset by [Chennu et al.](https://journals.plos.org/ploscompbiol/article?id=10.1371/journal.pcbi.1004669)
 - run_PPC2_gpu_single.sh
     - single run of run_PPC2_gpu.py
+- anova_human.py and anova_human.sh
+    - post-hoc analysis of outputs from `run_PPC2_gpu_EEG.sh`. hypothesis tests.
+
+
 
 ## Dataloaders
 
@@ -59,7 +63,8 @@ The peak memory usage was about 15GB each.
 - sampling.py: sample from predefined easy model for bias correction experiments.
 - bias_check.py: bias correction experiments.
 - bias_post.py: same. run after above.
-- fista.py: implements FISTA optimization algorithm used in lasso.
+- fista.py: implements FISTA optimization algorithm used in lasso. not used in `run_PPC2_gpu.py`.
+- fista2.py: implements FISTA optimization algorithm used in lasso. not used in `run_PPC2_gpu.py`.
 - sinkhorn.py: for comparing various circular time series models.
 - besag.py: not used anymore.
 - AR-TG.py: for comparison against baselines. reference: [Goffinet et al., ICML2026](https://arxiv.org/abs/2606.00496)

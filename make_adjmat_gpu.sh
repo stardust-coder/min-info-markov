@@ -7,7 +7,7 @@
 #     --threshold 1e-8
 
 for number in $(seq 920 999); do
-    output_dir="./logs/marmoset20-2/${i}/beta"
+    output_dir="./logs"
 
     if [[ ! -d "$output_dir" ]]; then
         echo "スキップ: ディレクトリがありません: $output_dir" >&2
