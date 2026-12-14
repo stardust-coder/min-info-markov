@@ -4,7 +4,7 @@ from __future__ import annotations
 Multi-GPU cold-start group elastic-net FISTA experiment.
 
 実行の流れ:
-1. Kuramoto_Model() でrawデータを生成する。
+1. rawデータを生成する。
 2. build_X_torus() でXを生成し、X.npyへ保存する。
 3. X.npyを各GPUへ1回ずつ転送する。
 4. 各lambdaを独立したcold startでFISTA推定する。
@@ -131,7 +131,7 @@ def parse_args() -> argparse.Namespace:
         action=argparse.BooleanOptionalAction,
         default=False,
         help=(
-            "Kuramoto_Modelからrawを生成し、"
+            "rawを生成し、"
             "build_X_torusでX.npyを作成してから実験を開始する。"
         ),
     )
@@ -153,7 +153,7 @@ def parse_args() -> argparse.Namespace:
         "--dim",
         type=int,
         required=True,
-        help="Kuramoto_ModelのNおよびXの次元。",
+        help="Xの次元。",
     )
     parser.add_argument(
         "--order",
@@ -344,6 +344,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--stim-index",
         type=int
+    )
+
+    parser.add_argument(
+        "--state-name",
+        type=str,
+        choices=["baseline", "mild", "moderate", "recovery"],
+        default="recovery",
+    )
+    parser.add_argument(
+        "--band",
+        type=int,
+        nargs=2,
+        default=(25, 40),
     )
 
     return parser.parse_args()
@@ -573,19 +586,152 @@ SELECTED_20_WITH_PFC = [
 
 
 def build_kuramoto_raw(dim: int):
-    print(
-        "[raw build] Starting Kuramoto_Model\n"
-        f"  N : {dim}"
+
+    # =========================================
+    # Simulation parameters
+    # =========================================
+
+    k = float(os.environ.get("KURAMOTO_K", "5"))
+    kappa = float(os.environ.get("KURAMOTO_KAPPA", "30"))
+    freq_sd = float(os.environ.get("KURAMOTO_FREQ_SD", "2"))
+    seed = int(os.environ.get("KURAMOTO_SEED", "1"))
+
+    band = os.environ.get("KURAMOTO_BAND", "beta")
+    corr = float(os.environ.get("KURAMOTO_CORR", "0"))
+
+    stride = int(os.environ.get("KURAMOTO_STRIDE", "5"))
+    outdir = os.environ.get("KURAMOTO_OUTDIR")
+
+    # =========================================
+    # Fixed observation duration
+    # =========================================
+
+    T = 10.0
+    fs_generation = 250
+
+    if stride <= 0:
+        raise ValueError("stride must be positive")
+
+    fs_observation = fs_generation / stride
+
+    n_generation = int(T * fs_generation)
+    n_observation = len(range(0, n_generation, stride))
+
+    # =========================================
+    # Natural frequencies
+    # =========================================
+
+    means = {
+        "theta": 6.0,
+        "alpha": 11.5,
+        "beta": 18.5,
+        "gamma": 32.5,
+    }
+
+    frequency_seed = seed + 20000
+    graph_seed = seed + 10000
+
+    rng = np.random.default_rng(frequency_seed)
+
+    freq = (
+        means[band]
+        + freq_sd * rng.standard_normal(dim)
     )
 
-    raw, _ = Kuramoto_Model(
+    omega = 2 * np.pi * freq
+
+    # =========================================
+    # Generate Kuramoto time series at 250 Hz
+    # =========================================
+
+    params = dict(
         N=dim,
-        directed_K=False,
-        base_k=0.4,
-        T=5,
+        seed=seed,
+        directed_K=True,
+        T=T,
+        base_k=k,
+        fs=fs_generation,
+        band=band,
+        kappa=kappa,
+        noise_corr=corr,
+        burnin=10.0,
+        edge_prob=0.2,
+        graph_seed=graph_seed,
     )
 
-    return raw
+    raw, K = Kuramoto_Model(
+        **params,
+        omega=omega,
+    )
+
+    assert raw.shape == (n_generation, dim), raw.shape
+
+    # =========================================
+    # Downsampling
+    # =========================================
+
+    raw = np.ascontiguousarray(
+        raw[::stride, :]
+    )
+
+    assert raw.shape == (n_observation, dim), raw.shape
+
+    # =========================================
+    # Print simulation settings
+    # =========================================
+
+    print(
+        "\n[Kuramoto simulation]\n"
+        f"  dim             : {dim}\n"
+        f"  band            : {band}\n"
+        f"  K               : {k}\n"
+        f"  kappa           : {kappa}\n"
+        f"  freq_sd         : {freq_sd}\n"
+        f"  noise_corr      : {corr}\n"
+        f"  seed            : {seed}\n"
+        f"  graph_seed      : {graph_seed}\n"
+        f"  frequency_seed  : {frequency_seed}\n"
+        f"  duration        : {T} sec\n"
+        f"  fs_generation   : {fs_generation} Hz\n"
+        f"  fs_observation  : {fs_observation:.6f} Hz\n"
+        f"  stride          : {stride}\n"
+        f"  n_generation    : {n_generation}\n"
+        f"  n_observation   : {n_observation}\n"
+        f"  raw.shape       : {raw.shape}\n"
+        f"  true_edges      : {np.count_nonzero(K)}"
+    )
+
+    # =========================================
+    # Save data and ground truth
+    # =========================================
+
+    if outdir is not None:
+
+        p = Path(outdir)
+        p.mkdir(parents=True, exist_ok=True)
+
+        np.save(p / "raw.npy", raw)
+        np.save(p / "K.npy", K)
+        np.save(p / "omega.npy", omega)
+
+        config = dict(
+            params,
+            freq_sd=freq_sd,
+            frequency_hz=freq.tolist(),
+            frequency_seed=frequency_seed,
+            stride=stride,
+            fs_generation=fs_generation,
+            fs_observation=fs_observation,
+            n_generation=n_generation,
+            n_observation=n_observation,
+            duration_sec=T,
+        )
+
+        (p / "kuramoto_config.json").write_text(
+            json.dumps(config, indent=2)
+        )
+
+    return raw, K
 
 
 def build_synthetic_5d_raw():
@@ -664,6 +810,7 @@ def build_human_eeg_raw(
     patient_id: int = 2,
     state_name: str = "baseline",
     band: tuple[int, int] = (110, 140),
+    relative_phase: bool = False
 ):
 
     def get_state_id(patient_id, state_name):
@@ -674,7 +821,7 @@ def build_human_eeg_raw(
     human = load_human_eeg(
         patient_id=patient_id,
         state_id=get_state_id(patient_id, state_name),
-        window=slice(0, 2000),
+        window=slice(0, 2500),
     )
 
     phase_spec = FeatureSpec(
@@ -688,14 +835,23 @@ def build_human_eeg_raw(
         dim=19,
     )
 
-    import pdb; pdb.set_trace()
-
-    return extract_feature_matrix(
+    raw = extract_feature_matrix(
         human,
         phase_spec,
-        trials=[0],
+        trials=list(range(1)),
         channels=channel_indices,
     )
+
+    # 10 trial結合後、10点ごとにダウンサンプリング
+    # raw = raw[::10, :]
+    
+
+    if relative_phase:
+        ### relative phase dynamicsを見る場合には以下を追加
+        raw = raw[:, :-1] - raw[:, [-1]]
+        raw = (raw + np.pi) % (2 * np.pi) - np.pi
+
+    return raw
 
 
 def prepare_x(
@@ -736,9 +892,13 @@ def prepare_x(
     # -------------------------------------------------------------
 
     # Kuramoto Model
-    # raw = build_kuramoto_raw(
-    #     dim=args.dim,
-    # )
+    raw, K_true = build_kuramoto_raw(
+        dim=args.dim,
+    )
+    # if args.dim == 25:
+    #     binary_adj = (K_true != 0).astype(np.uint8)
+    #     np.save(str(args.output_dir)+"/"+"25dim.npy", binary_adj)
+
 
     # Synthetic 5D phase time series
     # raw = build_synthetic_5d_raw()
@@ -751,13 +911,17 @@ def prepare_x(
     # )
 
     # Human EEG
-    raw = build_human_eeg_raw(
-        patient_id=args.stim_index, #これはstim_indexではなく、引数入力の際に中身はpatient_idとすることに注意.
-        state_name="baseline",
-        band=(4, 8),
-    )
+    # raw = build_human_eeg_raw(
+    #     patient_id=args.stim_index, #これはstim_indexではなく、引数入力の際に中身はpatient_idとすることに注意.
+    #     state_name=args.state_name,
+    #     band=tuple(args.band),
+    #     relative_phase=False    ### relative phase dynamicsを見る場合にはTrue. 最後の1次元を残りの次元から差っ引いた上でdropします。
+    # )
+    # np.save("raw",raw)
+    # import pdb; pdb.set_trace()
 
     # from run_PPC2 import sample_plot; sample_plot(raw, str(args.output_dir))
+
     validate_raw_array(
         raw=raw,
         expected_dim=args.dim,
@@ -868,6 +1032,7 @@ def prepare_x(
         f"  path      : {x_path}\n"
         f"  save time : {save_elapsed:.2f} sec"
     )
+    # import pdb; pdb.set_trace()
 
     metadata.update(
         {

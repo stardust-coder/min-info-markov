@@ -1,8 +1,11 @@
 import numpy as np
 from scipy import signal
+from scipy.special import ndtr
+from scipy.stats import vonmises
 import matplotlib.pyplot as plt
 import random
 from itertools import combinations
+
 
 def simulate_Gaussian_VAR(dim,order,steps):
     #Model parameters
@@ -89,10 +92,6 @@ def simulate_t_VAR(dim,order,steps):
     from student import sample_from_mininfo_markov
     var_data, true_param = sample_from_mininfo_markov(steps)
     return var_data, true_param.flatten()
-
-
-import numpy as np
-
 
 def wrap_phase(x):
     """
@@ -296,109 +295,431 @@ def erdos_renyi_edges(n, p, directed=False, self_loop=False, seed=None):
 
     return edges
 
-def Kuramoto_Model(N, seed=None, verbose=False, directed_K=False, T=15, base_k=0.4):
-    rng = np.random.default_rng(seed)
-    edge = [(1,3), (1,5), (3,5)]
-    # edge = erdos_renyi_edges(
-    #     n=N,
-    #     p=0.2,
-    #     directed=directed_K,
-    #     self_loop=False,
-    #     seed=seed,
-    # )
+# def Kuramoto_Model(N, seed=None, verbose=False, directed_K=False, T=15, base_k=0.4, output_path=None):
+#     rng = np.random.default_rng(seed)
+#     # edge = [(1,3), (1,5), (3,5)]
+#     edge = erdos_renyi_edges(
+#         n=N,
+#         p=0.2,
+#         directed=directed_K,
+#         self_loop=False,
+#         seed=seed,
+#     )
     
-    adj = {i: [] for i in range(1, N + 1)}
-    for i, j in edge:
-        adj[i].append(j)
-        adj[j].append(i) 
+#     adj = {i: [] for i in range(1, N + 1)}
+#     for i, j in edge:
+#         adj[i].append(j)
+#         adj[j].append(i) 
 
-    K = np.zeros((N, N))
+#     K = np.zeros((N, N))
 
-    if directed_K:
+#     if directed_K:
+#         for i, j in edge:
+#             # i -> j
+#             # K[target, source]
+#             K[j - 1, i - 1] = base_k
+#     else:
+#         for i, j in edge:
+#             K[i - 1, j - 1] = base_k
+#             K[j - 1, i - 1] = base_k
+
+#     dt = 0.01
+#     steps = int(T / dt)
+#     print("#Time steps:", steps)
+
+#     # 初期位相と自然周波数
+#     theta = rng.uniform(0, 2 * np.pi, N)
+#     omega = rng.normal(11.5, 2, N)
+
+#     # 結果保存用
+#     theta_history = np.zeros((steps, N))
+#     R_history = []
+
+#     # 時間発展
+#     for t in range(steps):
+#         theta = np.mod(theta, 2 * np.pi)
+#         theta_history[t] = theta
+
+#         dtheta = np.zeros(N)
+#         for i in range(N):
+#             coupling = np.sum(K[i, :] * np.sin(theta - theta[i]))
+#             dtheta[i] = omega[i] + coupling
+
+#         theta += dtheta * dt
+
+#         noise = rng.vonmises(0, 300, N)
+#         theta += noise
+
+#         real = np.sum(np.cos(theta)) / N
+#         imag = np.sum(np.sin(theta)) / N
+#         R = (real**2 + imag**2) ** 0.5
+#         R_history.append(R)
+
+#     if verbose:
+#         plt.clf()
+
+#         plt.figure(figsize=(10, 6))
+#         plt.plot(np.arange(steps) * dt, R_history, label="R", color="red")
+#         plt.legend()
+#         plt.xlabel("Time")
+#         plt.ylabel("Order Parameter R")
+#         plt.title("Kuramoto Model")
+#         plt.savefig("./output/kuramoto_R.png")
+#         plt.show()
+#         plt.clf()
+
+#         plt.figure(figsize=(10, 6))
+#         for i in range(N):
+#             plt.plot(
+#                 np.arange(steps)[-100:] * dt,
+#                 theta_history[-100:, i],
+#                 alpha=0.5,
+#                 label=f"{i + 1}",
+#             )
+#         plt.legend()
+#         plt.xlabel("Time")
+#         plt.ylabel("Phase θ")
+#         plt.title("Kuramoto Model")
+#         plt.savefig("./output/kuramoto.png")
+#         plt.show()
+#         plt.clf()
+
+#     return theta_history, K
+
+def Kuramoto_Model(
+    N,
+    seed=None,
+    verbose=False,
+    directed_K=False,
+    T=8,
+    base_k=2.0,
+    output_path=None,
+    *,
+    fs=250,
+    band="alpha",
+    kappa=300,
+    noise_corr=0.0,
+    burnin=10.0,
+    edge_prob=0.2,
+    graph_seed=None,
+    K=None,
+    omega=None,
+):
+    rng = np.random.default_rng(seed)
+
+    if not 0 <= noise_corr < 1:
+        raise ValueError("noise_corr must be in [0, 1)")
+
+    if kappa < 0:
+        raise ValueError("kappa must be nonnegative")
+
+    dt = 1.0 / fs
+
+    steps = int(round(T * fs))
+    burnin_steps = int(round(burnin * fs))
+    total_steps = steps + burnin_steps
+
+    # ----------------------------------------
+    # 1. Directed coupling matrix
+    # ----------------------------------------
+
+    if K is None:
+
+        edge = erdos_renyi_edges(
+            n=N,
+            p=edge_prob,
+            directed=directed_K,
+            self_loop=False,
+            seed=graph_seed if graph_seed is not None else seed,
+        )
+
+        K = np.zeros((N, N))
+
         for i, j in edge:
+
             # i -> j
             # K[target, source]
             K[j - 1, i - 1] = base_k
+
+            if not directed_K:
+                K[i - 1, j - 1] = base_k
+
     else:
-        for i, j in edge:
-            K[i - 1, j - 1] = base_k
-            K[j - 1, i - 1] = base_k
+        K = np.asarray(K, dtype=float).copy()
 
-    if N <= 5:
-        print("K in Kuramoto model:")
-        print(K)
+        if K.shape != (N, N):
+            raise ValueError("Invalid K shape")
+
+        if np.any(np.diag(K) != 0):
+            raise ValueError("K must have zero diagonal")
+
+    # ----------------------------------------
+    # 2. Natural frequencies
+    # ----------------------------------------
+
+    band_parameters = {
+        "theta": (6.0, 0.5),
+        "alpha": (11.5, 1.0),
+        "beta": (18.5, 1.5),
+        "gamma": (32.5, 2.0),
+    }
+
+    if omega is None:
+
+        f_mean, f_std = band_parameters[band]
+
+        frequency_hz = rng.normal(
+            f_mean,
+            f_std,
+            size=N,
+        )
+
+        # Hz -> rad/sec
+        omega = 2 * np.pi * frequency_hz
+
     else:
-        with open("25dim", "w", encoding="utf-8") as f:
-            for i in range(1, N + 1):
-                neighbors = sorted(adj[i])
-                line = f"{i}: " + " ".join(map(str, neighbors))
+        omega = np.asarray(omega, dtype=float)
 
-                print(line)
-                f.write(line + "\n")
+        if omega.shape != (N,):
+            raise ValueError("Invalid omega shape")
 
-    dt = 0.01
-    steps = int(T / dt)
-    print("#Time steps:", steps)
+    # ----------------------------------------
+    # 3. Initial phases
+    # ----------------------------------------
 
-    # 初期位相と自然周波数
-    theta = rng.uniform(0, 2 * np.pi, N)
-    omega = rng.normal(11.5, 2, N)
+    theta = rng.uniform(
+        0,
+        2 * np.pi,
+        size=N,
+    )
 
-    # 結果保存用
-    theta_history = np.zeros((steps, N))
-    R_history = []
+    theta_history = np.empty(
+        (steps, N),
+        dtype=np.float64,
+    )
 
-    # 時間発展
-    for t in range(steps):
-        theta = np.mod(theta, 2 * np.pi)
-        theta_history[t] = theta
+    R_history = np.empty(steps)
 
-        dtheta = np.zeros(N)
-        for i in range(N):
-            coupling = np.sum(K[i, :] * np.sin(theta - theta[i]))
-            dtheta[i] = omega[i] + coupling
+    # ----------------------------------------
+    # 4. Innovation noise
+    # ----------------------------------------
 
-        theta += dtheta * dt
+    if noise_corr == 0:
 
-        noise = rng.vonmises(0, 300, N)
-        theta += noise
+        # Original independent von Mises noise
+        noise = rng.vonmises(
+            mu=0,
+            kappa=kappa,
+            size=(total_steps, N),
+        )
 
-        real = np.sum(np.cos(theta)) / N
-        imag = np.sum(np.sin(theta)) / N
-        R = (real**2 + imag**2) ** 0.5
-        R_history.append(R)
+    else:
+
+        # Gaussian copula:
+        # z_j = sqrt(rho) * z_common
+        #     + sqrt(1-rho) * z_independent_j
+
+        z_common = rng.normal(
+            size=(total_steps, 1)
+        )
+
+        z_independent = rng.normal(
+            size=(total_steps, N)
+        )
+
+        z = (
+            np.sqrt(noise_corr) * z_common
+            + np.sqrt(1 - noise_corr) * z_independent
+        )
+
+        # Gaussian -> uniform
+        u = np.clip(
+            ndtr(z),
+            1e-12,
+            1 - 1e-12,
+        )
+
+        # Uniform -> von Mises
+        # Preserve marginal noise distribution
+        noise = vonmises.ppf(
+            u,
+            kappa=kappa,
+            loc=0,
+        )
+
+    # ----------------------------------------
+    # 5. Time evolution
+    # ----------------------------------------
+
+    for t in range(total_steps):
+
+        if t >= burnin_steps:
+
+            idx = t - burnin_steps
+
+            theta_history[idx] = theta
+
+            R_history[idx] = np.abs(
+                np.exp(1j * theta).mean()
+            )
+
+        # phase_diff[i, j] = theta_j - theta_i
+
+        phase_diff = (
+            theta[None, :] - theta[:, None]
+        )
+
+        coupling = np.sum(
+            K * np.sin(phase_diff),
+            axis=1,
+        )
+
+        dtheta = omega + coupling
+
+        theta = np.mod(
+            theta + dt * dtheta + noise[t],
+            2 * np.pi,
+        )
+
+    # ----------------------------------------
+    # 6. Output
+    # ----------------------------------------
+
+    if output_path is not None:
+        np.save(output_path, theta_history)
 
     if verbose:
-        plt.clf()
 
-        plt.figure(figsize=(10, 6))
-        plt.plot(np.arange(steps) * dt, R_history, label="R", color="red")
-        plt.legend()
-        plt.xlabel("Time")
-        plt.ylabel("Order Parameter R")
-        plt.title("Kuramoto Model")
-        plt.savefig("./output/kuramoto_R.png")
-        plt.show()
-        plt.clf()
+        import matplotlib.pyplot as plt
 
-        plt.figure(figsize=(10, 6))
-        for i in range(N):
-            plt.plot(
-                np.arange(steps)[-100:] * dt,
-                theta_history[-100:, i],
-                alpha=0.5,
-                label=f"{i + 1}",
-            )
-        plt.legend()
-        plt.xlabel("Time")
-        plt.ylabel("Phase θ")
-        plt.title("Kuramoto Model")
-        plt.savefig("./output/kuramoto.png")
+        print("N:", N)
+        print("fs:", fs)
+        print("dt:", dt)
+        print("steps:", steps)
+        print("band:", band)
+        print("kappa:", kappa)
+        print("noise_corr:", noise_corr)
+        print("mean R:", R_history.mean())
+
+        time = np.arange(steps) * dt
+
+        plt.figure(figsize=(10, 4))
+        plt.plot(time, R_history)
+        plt.xlabel("Time (s)")
+        plt.ylabel("Order parameter R")
+        plt.tight_layout()
         plt.show()
-        plt.clf()
+
+        plt.figure(figsize=(10, 4))
+        plt.plot(
+            time[-250:],
+            theta_history[-250:],
+            alpha=0.5,
+        )
+        plt.xlabel("Time (s)")
+        plt.ylabel("Phase (rad)")
+        plt.tight_layout()
+        plt.show()
 
     return theta_history, K
 
+
+def PPC_Markov_Model(
+    A,
+    B=None,
+    *,
+    n=2000,
+    kappa=30,
+    eta=0.0,
+    fs=250,
+    frequency_hz=18.5,
+    burnin=2500,
+    gibbs_sweeps=20,
+    seed=1,
+):
+    rng = np.random.default_rng(seed)
+
+    A = np.asarray(A, dtype=float).copy()
+    d = A.shape[0]
+
+    if A.shape != (d, d):
+        raise ValueError("A must be square")
+
+    np.fill_diagonal(A, 0)
+
+    if B is None:
+        B = np.ones((d, d)) - np.eye(d)
+        B /= max(d - 1, 1)
+
+    B = np.asarray(B, dtype=float).copy()
+
+    if B.shape != (d, d):
+        raise ValueError("Invalid B shape")
+
+    if not np.allclose(B, B.T):
+        raise ValueError("B must be symmetric")
+
+    np.fill_diagonal(B, 0)
+
+    delta = 2 * np.pi * np.asarray(
+        frequency_hz
+    ) / fs
+
+    rotation = np.exp(1j * delta)
+
+    x = rng.uniform(0, 2 * np.pi, d)
+
+    raw = np.empty((n, d))
+
+    for t in range(n + burnin):
+
+        zx = np.exp(1j * x)
+
+        # Lagged interaction
+        field = rotation * (
+            kappa * zx + A @ zx
+        )
+
+        if eta == 0:
+
+            # Exact independent conditional sampling
+            y = rng.vonmises(
+                np.angle(field),
+                np.abs(field),
+            )
+
+        else:
+
+            # Initialize Gibbs sampler
+            y = rng.vonmises(
+                np.angle(field),
+                np.abs(field),
+            )
+
+            zy = np.exp(1j * y)
+
+            for _ in range(gibbs_sweeps):
+
+                for j in rng.permutation(d):
+
+                    local_field = (
+                        field[j]
+                        + eta * (B[j] @ zy)
+                    )
+
+                    y[j] = rng.vonmises(
+                        np.angle(local_field),
+                        np.abs(local_field),
+                    )
+
+                    zy[j] = np.exp(1j * y[j])
+
+        x = np.mod(y, 2 * np.pi)
+
+        if t >= burnin:
+            raw[t - burnin] = x
+
+    return raw, A
 
 def artificial_PAC_data_Tort():
     from tensorpac.signals import pac_signals_tort

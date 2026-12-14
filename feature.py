@@ -124,3 +124,103 @@ def build_X_torus(
         )
 
     return X
+
+
+def build_time_reversal_delta_h_order1(
+    raw,
+    dtype=np.float64,
+):
+    """
+    Construct
+
+        delta_h[t]
+        = h(x_t, x_{t-1}) - h(x_{t-1}, x_t)
+
+    for a first-order Markov model.
+    """
+    raw = np.asarray(raw)
+
+    if raw.ndim != 2:
+        raise ValueError("raw must have shape (n_time, dim).")
+
+    if raw.shape[0] < 2:
+        raise ValueError("Need at least two time points.")
+
+    trig = precompute_trig(raw, dtype=dtype)
+    trig_minus = precompute_trig(-raw, dtype=dtype)
+
+
+    n = raw.shape[0]
+    dim = raw.shape[1]
+
+    n_features = 4 * dim * dim
+    delta_h = np.empty(
+        (n - 1, n_features),
+        dtype=dtype,
+    )
+
+    for t in range(1, n):
+        h_forward = torus_pair_feature_from_trig(
+            trig[t],
+            trig[t - 1],
+        )
+
+        h_reverse = torus_pair_feature_from_trig(
+            trig_minus[t - 1],
+            trig_minus[t],
+        )
+
+        delta_h[t - 1] = h_forward - h_reverse
+
+    ###もし19x19の対角に相当する部分を無効化したいのであれば以下を利用する。
+    # for i in range(19):
+    #     delta_h[:, 4 * (19 * i + i) : 4 * (19 * i + i) + 4] = 0
+
+    return delta_h
+
+
+def calc_epr(
+    theta,
+    raw,
+    dtype=np.float64,
+    return_contributions=False,
+):
+    """
+    Empirical EPR estimator for a stationary
+    first-order Markov model.
+
+    EPR =
+        E[
+          theta^T {
+            h(X_t, X_{t-1})
+            - h(X_{t-1}, X_t)
+          }
+        ].
+
+    The stationary one-point potential terms have
+    zero expectation.
+    """
+    theta = np.asarray(
+        theta,
+        dtype=np.float64,
+    ).reshape(-1)
+
+    delta_h = build_time_reversal_delta_h_order1(
+        raw,
+        dtype=dtype,
+    )
+
+    if theta.size != delta_h.shape[1]:
+        raise ValueError(
+            f"theta has {theta.size} parameters, "
+            f"but h has {delta_h.shape[1]} features."
+        )
+
+    contributions = delta_h @ theta
+
+    epr = float(contributions.mean())
+
+    if return_contributions:
+        return epr, contributions
+
+    return epr
